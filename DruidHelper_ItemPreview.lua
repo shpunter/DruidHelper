@@ -112,19 +112,41 @@ local function IsRed(fs)
     return ok and r and r > 0.9 and g < 0.3 and b < 0.3
 end
 
--- Reads the item's stats, or nil if you can't wear it. The game paints the
--- armor / weapon type red (right side: "Plate", "Shield", "Bow") and a
--- "Classes:" line red when you can't use it. A too-high level requirement
--- doesn't count: you may want to see gear for later.
-local function LinkStats(link)
-    local _, lines = ns.ScanTooltip("SetHyperlink", false, link)
+-- True if the item set on the scan tooltip is one you can't wear. The game
+-- paints the armor / weapon type red (right side: "Plate", "Shield", "Bow")
+-- and a "Classes:" line red when you can't use it. A too-high level
+-- requirement doesn't count: you may want to see gear for later.
+local function ScannedUnusable()
     local scan = _G.DruidHelperScanTip
     for i = 2, scan and scan:NumLines() or 0 do
-        if IsRed(_G["DruidHelperScanTipTextRight" .. i]) then return nil end
+        if IsRed(_G["DruidHelperScanTipTextRight" .. i]) then return true end
         local left = _G["DruidHelperScanTipTextLeft" .. i]
-        if IsRed(left) and left:GetText():find("^Classes:") then return nil end
+        if IsRed(left) and left:GetText():find("^Classes:") then return true end
     end
+    return false
+end
+
+-- Reads the item's stats, or nil if you can't wear it.
+local function LinkStats(link)
+    local _, lines = ns.ScanTooltip("SetHyperlink", false, link)
+    if ScannedUnusable() then return nil end
     return ReadStats(lines)
+end
+
+-- Whether an equippable item is one you can't wear (cached; the answer
+-- only changes with your class, so it never goes stale).
+local unusable = {}
+local function Unusable(link)
+    if unusable[link] == nil then
+        local loc = EquipLoc(link)
+        if not loc or loc == "" then
+            unusable[link] = false
+        else
+            ns.ScanTooltip("SetHyperlink", false, link)
+            unusable[link] = ScannedUnusable()
+        end
+    end
+    return unusable[link]
 end
 
 local function SlotStats(slot)
@@ -311,10 +333,50 @@ end
 
 local seen = false -- an item was set on GameTooltip since it was last cleared
 
+-- Red tooltip background for items you can't wear --------------------------
+local tinted = {} -- tooltips we've painted red
+
+local function DefaultColors()
+    local bg, border = TOOLTIP_DEFAULT_BACKGROUND_COLOR, TOOLTIP_DEFAULT_COLOR
+    return bg and bg.r or 0.09, bg and bg.g or 0.09, bg and bg.b or 0.19,
+        border and border.r or 1, border and border.g or 1, border and border.b or 1
+end
+
+local function SetTipColors(tip, r, g, b, a, br, bg, bb)
+    if tip.NineSlice and tip.NineSlice.SetCenterColor then
+        pcall(tip.NineSlice.SetCenterColor, tip.NineSlice, r, g, b, a)
+        pcall(tip.NineSlice.SetBorderColor, tip.NineSlice, br, bg, bb)
+    end
+    if tip.SetBackdropColor then
+        pcall(tip.SetBackdropColor, tip, r, g, b, a)
+        pcall(tip.SetBackdropBorderColor, tip, br, bg, bb)
+    end
+end
+
+local function Tint(tip, on)
+    if on then
+        SetTipColors(tip, 0.45, 0.02, 0.02, 0.98, 1, 0.2, 0.2)
+        tinted[tip] = true
+    elseif tinted[tip] then
+        local r, g, b, br, bg, bb = DefaultColors()
+        SetTipColors(tip, r, g, b, 1, br, bg, bb)
+        tinted[tip] = nil
+    end
+end
+
+local function Untint(tip) Tint(tip, false) end
+for _, tip in ipairs({ GameTooltip, ItemRefTooltip }) do
+    if tip then
+        pcall(tip.HookScript, tip, "OnTooltipCleared", Untint)
+        pcall(tip.HookScript, tip, "OnHide", Untint)
+    end
+end
+
 local function OnItem(tip)
     if tip ~= GameTooltip and tip ~= ItemRefTooltip then return end
     local _, link = tip:GetItem()
     if not link then return end
+    Tint(tip, Unusable(link))
     local c = Evaluate(link)
     if c then AddLines(tip, c) end
     if tip == GameTooltip then
