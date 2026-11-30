@@ -67,7 +67,7 @@ local COLUMNS = {
         { key = "two", width = 90, head = "2 cp chance" }, -- chance one use gives 2 cp
         { key = "crit", width = 70, head = "Crit" },
         { key = "per", width = 90, head = "Dmg/Energy" },
-        { key = "final", width = 90, head = "Total", font = "GameFontGreen" },
+        { key = "final", width = 90, head = "Total" },
         { key = "dmg", width = 110, head = "Damage", font = "GameFontHighlightSmall" },
     },
     -- one "damage per combo point / per energy" column per point count
@@ -77,7 +77,7 @@ local COLUMNS = {
 for n = MAX_CP, 1, -1 do
     table.insert(COLUMNS.finisher, { key = "cp" .. n, width = 110, head = n .. "cp dmg cp/energy" })
 end
-table.insert(COLUMNS.finisher, { key = "final", width = 90, head = "Total (5 cp)", font = "GameFontGreen" })
+table.insert(COLUMNS.finisher, { key = "final", width = 90, head = "Total (5 cp)" })
 table.insert(COLUMNS.finisher, { key = "dmg", width = 110, head = "Damage (5 cp)", font = "GameFontHighlightSmall" })
 
 -- full cycle: build from 0 to N cp with one builder, then the finisher;
@@ -86,7 +86,7 @@ COLUMNS.cycle = {}
 for n = MAX_CP, 1, -1 do
     table.insert(COLUMNS.cycle, { key = "cp" .. n, width = 110, head = n .. "cp dmg/energy" })
 end
-table.insert(COLUMNS.cycle, { key = "final", width = 90, head = "Cycle (5 cp)", font = "GameFontGreen" })
+table.insert(COLUMNS.cycle, { key = "final", width = 90, head = "Cycle (5 cp)" })
 table.insert(COLUMNS.cycle, { key = "dmg", width = 110, head = "Builds (5 cp)", font = "GameFontHighlightSmall" })
 
 -- "from" sections reuse another group's skills; "builder" names the
@@ -171,14 +171,17 @@ local function CritMult(skill, id)
     return 1 + (ns.CritChance(skill) or 0) / 100
 end
 
-function CELLS.cycle(s, sec, byName)
+-- One finisher's cycle with a section's builder, for 1..5 cp:
+-- { [n] = { dmg, critDmg, energy, builds } } (nil entries where the
+-- finisher text has no number for that cp), or nil without the builder.
+local function CycleNumbers(s, sec, byName)
     local b = byName[sec.builder]
     local bDmg, bCost, p
     if b then bDmg, bCost, p = BuilderStats(b) end
+    if not bDmg then return end
     local _, _, avg = ns.FinisherDamage(s.id)
-    local cells = { dmg = "-", final = "-", _cost = "-" }
-    if not bDmg then return cells end
     local bCrit, fCrit = CritMult(b.name, b.id), CritMult(s.name, s.id)
+    local out = {}
     for n = 1, MAX_CP do
         local builds, ends = BuildUp(n, p)
         local dmg, ok = builds * bDmg, true
@@ -189,16 +192,29 @@ function CELLS.cycle(s, sec, byName)
             dmg = dmg + q * f
             critDmg = critDmg + q * f * fCrit
         end
-        local energy = builds * bCost + s.cost
         if ok then
+            out[n] = { dmg = dmg, critDmg = critDmg, builds = builds,
+                       energy = builds * bCost + s.cost }
+        end
+    end
+    return out, b
+end
+
+function CELLS.cycle(s, sec, byName)
+    local cells = { dmg = "-", final = "-", _cost = "-" }
+    local nums, b = CycleNumbers(s, sec, byName)
+    if not nums then return cells end
+    for n = 1, MAX_CP do
+        local c = nums[n]
+        if c then
             -- damage per energy for the whole cycle (cp come from energy
             -- spent on builders, so energy is the only real cost);
             -- in brackets: the same with crits counted
-            cells["cp" .. n] = string.format("%.2f (%.2f)", dmg / energy, critDmg / energy)
+            cells["cp" .. n] = string.format("%.2f (%.2f)", c.dmg / c.energy, c.critDmg / c.energy)
             if n == MAX_CP then
-                cells.final = string.format("%d (%d)", dmg, critDmg)
-                cells.dmg = string.format("%.1f x %s", builds, b.name)
-                cells._cost = string.format("%d", energy)
+                cells.final = string.format("%d (%d)", c.dmg, c.critDmg)
+                cells.dmg = string.format("%.1f x %s", c.builds, b.name)
+                cells._cost = string.format("%d", c.energy)
             end
         else
             cells["cp" .. n] = "-"
@@ -315,6 +331,28 @@ local function PlaceAt(frame, y)
     frame:Show()
 end
 
+-- While an item is previewed: each number in a cell becomes its change,
+-- e.g. "7.99 (8.45)" -> "+0.12 (+0.15)", green if better, red if worse,
+-- grey 0 if unchanged. Cells with no change keep their text.
+local NUM = "%-?%d+%.?%d*"
+local function ShowChange(new, old, lowerIsBetter)
+    if not old or new == old then return new end
+    local olds = {}
+    for y in old:gmatch(NUM) do olds[#olds + 1] = y end
+    local i = 0
+    local out = new:gsub(NUM, function(x)
+        i = i + 1
+        local y = olds[i] and tonumber(olds[i])
+        if not y then return x end
+        local dec = x:match("%.(%d+)")
+        local d = string.format("%+." .. (dec and #dec or 0) .. "f", tonumber(x) - y)
+        if tonumber(d) == 0 then return "|cff8080800|r" end
+        local better = (tonumber(d) > 0) ~= (lowerIsBetter or false)
+        return (better and "|cff40ff40" or "|cffff4040") .. d .. "|r"
+    end)
+    return out
+end
+
 local function FillRow(r, s, sec, byName)
     r.spellID = s.id
     r.icon:SetTexture(s.icon)
@@ -323,7 +361,17 @@ local function FillRow(r, s, sec, byName)
     SetColumns(r, sec.key, false)
     local cells = CELLS[sec.key]
     if cells then
-        for key, text in pairs(cells(s, sec, byName)) do
+        local now = cells(s, sec, byName)
+        local base -- the same cells without the previewed item
+        if ns.preview then
+            local p = ns.preview
+            ns.preview = nil
+            base = cells(s, sec, byName)
+            ns.preview = p
+        end
+        for key, text in pairs(now) do
+            -- energy and builds: lower is better
+            text = ShowChange(text, base and base[key], key == "_cost" or key == "dmg")
             if key == "_cost" then
                 r.cost:SetText(text) -- a section can show its own energy
             else
@@ -427,6 +475,33 @@ win:SetScript("OnEvent", function(self, event)
     if isTalentEvent[event] then ns.ResetTalents() end
     if self:IsShown() then RequestFill() end
 end)
+
+-- For the item preview (DruidHelper_ItemPreview.lua) -----------------------
+ns.CatSkillsRefresh = RequestFill
+
+-- Every builder + finisher cycle at 5 cp, as the cycle tables show it:
+-- { { label = "Shred + Rip", plain = dmg/energy, crit = with crits }, ... }
+function ns.CycleSummary()
+    local finishers, byName = {}, {}
+    for _, s in ipairs(CollectCatSkills()) do
+        byName[s.name] = s
+        if GROUP[s.name] == "finisher" then finishers[#finishers + 1] = s end
+    end
+    local out = {}
+    for _, sec in ipairs(SECTIONS) do
+        if sec.builder then
+            for _, s in ipairs(finishers) do
+                local nums = CycleNumbers(s, sec, byName)
+                local c = nums and nums[MAX_CP]
+                if c then
+                    out[#out + 1] = { label = sec.builder .. " + " .. s.name,
+                        plain = c.dmg / c.energy, crit = c.critDmg / c.energy }
+                end
+            end
+        end
+    end
+    return out
+end
 
 SLASH_CATSKILLS1 = "/catskills"
 SlashCmdList.CATSKILLS = function()

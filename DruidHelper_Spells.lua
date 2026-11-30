@@ -82,7 +82,7 @@ function ns.ScanTooltip(method, stopAtNextRank, ...)
         if stopAtNextRank and t and t:find("^Next [Rr]ank") then break end
         if t then parts[#parts + 1] = t end
     end
-    return table.concat(parts, " ")
+    return table.concat(parts, " "), parts
 end
 
 -- A spell's description, or its tooltip text if there is none.
@@ -96,9 +96,11 @@ end
 
 -- Your average white hit right now, as on the character sheet. In cat form
 -- this already includes attack power and damage bonuses.
+-- ns.preview (set while hovering an item, see DruidHelper_ItemPreview.lua)
+-- holds "what if" changes: { hit = extra white hit, crit = extra crit % }.
 local function WeaponHit()
     local ok, lo, hi = pcall(UnitDamage, "player")
-    if ok and lo and hi then return (lo + hi) / 2 end
+    if ok and lo and hi then return (lo + hi) / 2 + (ns.preview and ns.preview.hit or 0) end
 end
 
 -- The game has no damage API, so read it from the spell's text, which
@@ -171,5 +173,5 @@ do local p = SpellName(9005) if p then NO_HIT[p] = true end end
 function ns.CritChance(skill)
     if NO_HIT[skill] then return 0 end
     local ok, crit = pcall(GetCritChance)
-    if ok and crit then return crit end
+    if ok and crit then return crit + (ns.preview and ns.preview.crit or 0) end
 end
