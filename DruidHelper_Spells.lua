@@ -98,9 +98,59 @@ end
 -- this already includes attack power and damage bonuses.
 -- ns.preview (set while hovering an item, see DruidHelper_ItemPreview.lua)
 -- holds "what if" changes: { hit = extra white hit, crit = extra crit % }.
+--
+-- Out of cat form the game reports caster/bear numbers, which mean nothing
+-- for cat skills. So while in cat form we remember the white hit, crit and
+-- hit-per-AP (saved across sessions in DruidHelperCatStats) and use those
+-- when you are in another form.
+function ns.InCatForm()
+    if not GetShapeshiftFormID then return true end
+    return GetShapeshiftFormID() == (CAT_FORM or 1)
+end
+
+local function Plain(v) -- nil for numbers the game hides from addons
+    if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+    return v
+end
+
+local function ReadCatStats()
+    local ok, lo, hi, _, _, _, _, pct = pcall(UnitDamage, "player")
+    local ok2, crit = pcall(GetCritChance)
+    local ok3, speed = pcall(UnitAttackSpeed, "player")
+    lo, hi, pct = Plain(lo), Plain(hi), Plain(pct)
+    crit, speed = Plain(crit), Plain(speed)
+    if not (ok and ok2 and ok3 and lo and hi and crit and speed) then return end
+    return { hit = (lo + hi) / 2, crit = crit, perAP = speed / 14 * (pct or 1) }
+end
+
+local function SaveCatStats()
+    if not ns.InCatForm() then return end
+    local s = ReadCatStats()
+    if s then DruidHelperCatStats = s end
+end
+
+-- Cat form numbers: live in cat form, remembered otherwise (nil if you
+-- haven't been in cat form yet). Second value: true if remembered.
+function ns.CatStats()
+    if ns.InCatForm() then return ReadCatStats(), false end
+    return DruidHelperCatStats, true
+end
+
+do
+    local f = CreateFrame("Frame")
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "UPDATE_SHAPESHIFT_FORM",
+            "PLAYER_EQUIPMENT_CHANGED", "COMBAT_RATING_UPDATE" }) do
+        pcall(f.RegisterEvent, f, e)
+    end
+    f:RegisterUnitEvent("UNIT_DAMAGE", "player")
+    f:RegisterUnitEvent("UNIT_STATS", "player")
+    f:RegisterUnitEvent("UNIT_AURA", "player")
+    f:SetScript("OnEvent", SaveCatStats)
+end
+
 local function WeaponHit()
-    local ok, lo, hi = pcall(UnitDamage, "player")
-    if ok and lo and hi then return (lo + hi) / 2 + (ns.preview and ns.preview.hit or 0) end
+    local s = ns.CatStats()
+    if s then return s.hit + (ns.preview and ns.preview.hit or 0) end
 end
 
 -- The game has no damage API, so read it from the spell's text, which
@@ -172,6 +222,6 @@ do local p = SpellName(9005) if p then NO_HIT[p] = true end end
 -- sheet; 0 for skills with no direct hit.
 function ns.CritChance(skill)
     if NO_HIT[skill] then return 0 end
-    local ok, crit = pcall(GetCritChance)
-    if ok and crit then return crit + (ns.preview and ns.preview.crit or 0) end
+    local s = ns.CatStats()
+    if s then return s.crit + (ns.preview and ns.preview.crit or 0) end
 end
