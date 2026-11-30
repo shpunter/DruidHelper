@@ -5,3 +5,6 @@
 ## SavedVariables: DruidHelperDump
 DruidHelper.lua
 DruidHelper_Measure.lua
+DruidHelper_Spells.lua
+DruidHelper_Talents.lua
+DruidHelper_CatSkills.lua
