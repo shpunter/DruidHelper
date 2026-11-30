@@ -84,7 +84,7 @@ table.insert(COLUMNS.finisher, { key = "dmg", width = 110, head = "Damage (5 cp)
 -- the energy column shows the cycle's energy for 5 cp
 COLUMNS.cycle = {}
 for n = MAX_CP, 1, -1 do
-    table.insert(COLUMNS.cycle, { key = "cp" .. n, width = 110, head = n .. "cp dmg cp/energy" })
+    table.insert(COLUMNS.cycle, { key = "cp" .. n, width = 110, head = n .. "cp dmg/energy" })
 end
 table.insert(COLUMNS.cycle, { key = "final", width = 90, head = "Cycle (5 cp)", font = "GameFontGreen" })
 table.insert(COLUMNS.cycle, { key = "dmg", width = 110, head = "Builds (5 cp)", font = "GameFontHighlightSmall" })
@@ -164,6 +164,13 @@ local function BuilderStats(b)
     return base * ns.TalentBonus(b.name), b.cost, (ns.TwoCpChance(b.name) or 0) / 100
 end
 
+-- Average damage multiplier from crits (a crit does double damage).
+-- Bleeds like Rip ("damage over X sec") can't crit.
+local function CritMult(skill, id)
+    if ns.SpellText(id):find("damage over %d+ sec") then return 1 end
+    return 1 + (ns.CritChance(skill) or 0) / 100
+end
+
 function CELLS.cycle(s, sec, byName)
     local b = byName[sec.builder]
     local bDmg, bCost, p
@@ -171,20 +178,25 @@ function CELLS.cycle(s, sec, byName)
     local _, _, avg = ns.FinisherDamage(s.id)
     local cells = { dmg = "-", final = "-", _cost = "-" }
     if not bDmg then return cells end
+    local bCrit, fCrit = CritMult(b.name, b.id), CritMult(s.name, s.id)
     for n = 1, MAX_CP do
         local builds, ends = BuildUp(n, p)
-        local dmg, cp, ok = builds * bDmg, 0, true
+        local dmg, ok = builds * bDmg, true
+        local critDmg = dmg * bCrit -- same cycle, crits counted
         for c, q in pairs(ends) do
             local f = avg[c] or avg[n]
             if not f then ok = false break end
-            dmg, cp = dmg + q * f, cp + q * c
+            dmg = dmg + q * f
+            critDmg = critDmg + q * f * fCrit
         end
         local energy = builds * bCost + s.cost
         if ok then
-            -- "per combo point / per energy" for the whole cycle
-            cells["cp" .. n] = string.format("%.1f/%.1f", dmg / cp, dmg / energy)
+            -- damage per energy for the whole cycle (cp come from energy
+            -- spent on builders, so energy is the only real cost);
+            -- in brackets: the same with crits counted
+            cells["cp" .. n] = string.format("%.2f (%.2f)", dmg / energy, critDmg / energy)
             if n == MAX_CP then
-                cells.final = string.format("%d", dmg)
+                cells.final = string.format("%d (%d)", dmg, critDmg)
                 cells.dmg = string.format("%.1f x %s", builds, b.name)
                 cells._cost = string.format("%d", energy)
             end
@@ -395,6 +407,11 @@ win:SetScript("OnShow", Show)
 -- weapon damage changes with form and gear, so refresh while open
 win:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 win:RegisterUnitEvent("UNIT_DAMAGE", "player")
+-- crit chance changes with gear, agility and buffs (e.g. Leader of the Pack)
+pcall(win.RegisterEvent, win, "PLAYER_EQUIPMENT_CHANGED")
+pcall(win.RegisterEvent, win, "COMBAT_RATING_UPDATE")
+win:RegisterUnitEvent("UNIT_STATS", "player")
+win:RegisterUnitEvent("UNIT_AURA", "player")
 -- talents learned, reset or switched (unknown event names are skipped)
 local TALENT_EVENTS = {
     "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED",
