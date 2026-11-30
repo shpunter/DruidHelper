@@ -106,8 +106,24 @@ local function ReadStats(lines)
     return st
 end
 
+local function IsRed(fs)
+    if not (fs and fs:IsShown() and fs:GetText()) then return false end
+    local ok, r, g, b = pcall(fs.GetTextColor, fs)
+    return ok and r and r > 0.9 and g < 0.3 and b < 0.3
+end
+
+-- Reads the item's stats, or nil if you can't wear it. The game paints the
+-- armor / weapon type red (right side: "Plate", "Shield", "Bow") and a
+-- "Classes:" line red when you can't use it. A too-high level requirement
+-- doesn't count: you may want to see gear for later.
 local function LinkStats(link)
     local _, lines = ns.ScanTooltip("SetHyperlink", false, link)
+    local scan = _G.DruidHelperScanTip
+    for i = 2, scan and scan:NumLines() or 0 do
+        if IsRed(_G["DruidHelperScanTipTextRight" .. i]) then return nil end
+        local left = _G["DruidHelperScanTipTextLeft" .. i]
+        if IsRed(left) and left:GetText():find("^Classes:") then return nil end
+    end
     return ReadStats(lines)
 end
 
@@ -202,10 +218,10 @@ local function Evaluate(link)
     if cache[link] ~= nil then return cache[link] or nil end
     local result = false
     local options = SLOTS[EquipLoc(link) or ""]
-    if options then
+    local newStats = options and LinkStats(link)
+    if newStats then
         -- an off-hand item while wearing a two-hander replaces both
         local main = GetInventoryItemLink("player", 16)
-        local newStats = LinkStats(link)
         local best, bestScore
         for _, slots in ipairs(options) do
             local s = slots
