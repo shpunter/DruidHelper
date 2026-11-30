@@ -22,7 +22,8 @@ local function FindPowerBar()
     return area and area.ManaBar
 end
 
-local energy = FindPowerBar() or PlayerFrame
+-- No power bar found: the mana bar stays hidden (see Refresh).
+local energy = FindPowerBar()
 local health = PlayerFrame.healthbar or PlayerFrameHealthBar
 ns.anchor = energy
 
@@ -80,16 +81,28 @@ local function Measure()
     box:SetPoint("TOPLEFT", energy, "BOTTOMLEFT", 0, y)
 end
 
-local placed = false
+-- Measure only when the layout may have changed ("dirty"), not on every
+-- power tick. In combat, keep the last good layout if there is one.
+local placed, dirty = false, true
 local function Place()
+    if not dirty then return end
     if placed and InCombatLockdown() then return end
-    if pcall(Measure) then placed = true end
+    if pcall(Measure) then placed, dirty = true, false end
 end
+if energy then
+    energy:HookScript("OnSizeChanged", function() dirty = true end)
+end
+
+local LAYOUT_EVENTS = {
+    PLAYER_ENTERING_WORLD = true, UPDATE_SHAPESHIFT_FORM = true,
+    UNIT_DISPLAYPOWER = true, PLAYER_REGEN_ENABLED = true,
+}
 
 -- Values may be hidden ("secret") in combat on this client, so every
 -- call that touches them is protected and simply skipped if refused.
-local function Refresh()
-    if UnitPowerType("player") == MANA then
+local function Refresh(_, event)
+    if LAYOUT_EVENTS[event] then dirty = true end
+    if not energy or UnitPowerType("player") == MANA then
         box:Hide()
         return
     end
@@ -104,6 +117,7 @@ end
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+events:RegisterEvent("PLAYER_REGEN_ENABLED") -- re-measure after combat
 events:RegisterUnitEvent("UNIT_DISPLAYPOWER", "player")
 events:RegisterUnitEvent("UNIT_POWER_FREQUENT", "player")
 events:RegisterUnitEvent("UNIT_MAXPOWER", "player")
