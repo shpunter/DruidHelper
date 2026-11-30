@@ -117,44 +117,45 @@ local function SlotStats(slot)
     return ReadStats(lines)
 end
 
+-- The game can hide some numbers from addons ("secret values"); comparing
+-- or dividing one throws an error. Runs fn, and if it fails or the game
+-- kept the number secret, gives back the fallback instead.
+local function Safe(fn, fallback)
+    local ok, v = pcall(fn)
+    if not ok or v == nil then return fallback end
+    if issecretvalue and issecretvalue(v) then return fallback end
+    return v
+end
+
 -- Crit % from one point of agility / crit rating, from the game if it says.
 local function CritPerAgi()
-    if GetCritChanceFromAgility then
-        local ok, c = pcall(GetCritChanceFromAgility, "player")
+    return Safe(function()
+        local c = GetCritChanceFromAgility("player")
         local _, agi = UnitStat("player", 2)
-        if ok and c and c > 0 and agi and agi > 0 then return c / agi end
-    end
-    return 1 / AGI_PER_CRIT
+        if c > 0 and agi > 0 then return c / agi end
+    end, 1 / AGI_PER_CRIT)
 end
 
 local function CritPerRating()
-    if GetCombatRating and GetCombatRatingBonus and CR_CRIT_MELEE then
+    return Safe(function()
         local r = GetCombatRating(CR_CRIT_MELEE)
-        if r and r > 0 then return GetCombatRatingBonus(CR_CRIT_MELEE) / r end
-    end
-    return 1 / RATING_PER_CRIT
+        if r > 0 then return GetCombatRatingBonus(CR_CRIT_MELEE) / r end
+    end, 1 / RATING_PER_CRIT)
 end
 
 local function DodgePerRating()
-    if GetCombatRating and GetCombatRatingBonus and CR_DODGE then
+    return Safe(function()
         local r = GetCombatRating(CR_DODGE)
-        if r and r > 0 then return GetCombatRatingBonus(CR_DODGE) / r end
-    end
-    return 1 / RATING_PER_DODGE
+        if r > 0 then return GetCombatRatingBonus(CR_DODGE) / r end
+    end, 1 / RATING_PER_DODGE)
 end
 
 -- White hit gained per attack power: AP / 14 per second of swing time,
 -- times your damage % bonuses (the 7th thing UnitDamage returns).
+-- Uses cat form numbers (remembered ones when you're in another form).
 local function HitPerAP()
-    local ok, speed = pcall(UnitAttackSpeed, "player")
-    local _, _, _, _, _, _, pct = UnitDamage("player")
-    if not (ok and speed) then return 0 end
-    return speed / 14 * (pct or 1)
-end
-
-local function InCatForm()
-    if not GetShapeshiftFormID then return true end
-    return GetShapeshiftFormID() == (CAT_FORM or 1)
+    local s = ns.CatStats()
+    return s and s.perAP or 0
 end
 
 -- The change from swapping in `link` for the items in `slots`.
@@ -261,12 +262,14 @@ local function AddLines(tip, c)
             tip:AddDoubleLine(row[1], s, 1, 1, 1)
         end
     end
-    if not InCatForm() then
-        tip:AddLine("Shift to cat form to see damage changes.", 0.6, 0.6, 0.6)
+    local stats, remembered = ns.CatStats()
+    if not stats then
+        tip:AddLine("Shift to cat form once to see damage changes.", 0.6, 0.6, 0.6)
         return
     end
     if #c.after == 0 then return end
-    tip:AddLine("Dmg/energy at 5 cp, crits counted:", 0.6, 0.6, 0.6)
+    tip:AddLine("Dmg/energy at 5 cp, crits counted"
+        .. (remembered and " (last cat form)" or "") .. ":", 0.6, 0.6, 0.6)
     for i, a in ipairs(c.after) do
         local b = c.before[i]
         if b then
@@ -284,7 +287,7 @@ end
 local showing -- link previewed in the window right now
 
 local function SetPreview(c, link)
-    local new = c and { hit = InCatForm() and c.hit or 0, crit = c.crit } or nil
+    local new = c and { hit = c.hit, crit = c.crit } or nil
     if showing == link and (ns.preview ~= nil) == (new ~= nil) then return end
     showing, ns.preview = link, new
     if ns.CatSkillsRefresh then ns.CatSkillsRefresh() end

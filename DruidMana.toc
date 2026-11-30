@@ -2,7 +2,7 @@
 ## Title: Druid Helper
 ## Notes: Shows a mana bar under the rage/energy bar while a druid is in bear or cat form
 ## Version: 1.0
-## SavedVariables: DruidHelperDump
+## SavedVariables: DruidHelperDump, DruidHelperCatStats
 DruidHelper.lua
 DruidHelper_Measure.lua
 DruidHelper_Spells.lua
