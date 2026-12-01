@@ -48,6 +48,32 @@ local function EquipLoc(link)
     return ok and loc or nil
 end
 
+-- The part of an item link that says which item it is: item ID, enchant,
+-- gems and random suffix ("of the Monkey"). Links of the same item can
+-- differ in the rest (unique ID, level, spec), so that part is dropped.
+local function ItemKey(link)
+    local s = link and link:match("item:([%-%d:]*)")
+    if not s then return link end
+    local f = {}
+    for v in (s .. ":"):gmatch("([^:]*):") do
+        f[#f + 1] = (v == "" and "0") or v
+        if #f == 7 then break end
+    end
+    return table.concat(f, ":")
+end
+
+-- True if you're wearing this item in any slot it can go in.
+local function Worn(link, options)
+    local key = ItemKey(link)
+    for _, slots in ipairs(options) do
+        for _, slot in ipairs(slots) do
+            local cur = GetInventoryItemLink("player", slot)
+            if cur and ItemKey(cur) == key then return true end
+        end
+    end
+    return false
+end
+
 -- Stats that matter in cat form, read from an item's tooltip lines:
 -- { str, agi, ap, crit (%), rating (crit rating) }. Set bonuses and
 -- "Use:" / "Chance on hit:" effects are left out.
@@ -133,8 +159,8 @@ local function LinkStats(link)
     return ReadStats(lines)
 end
 
--- Whether an equippable item is one you can't wear (cached; the answer
--- only changes with your class, so it never goes stale).
+-- Whether an equippable item is one you can't wear (cached; cleared when
+-- you learn a weapon skill, see the watcher at the end).
 local unusable = {}
 local function Unusable(link)
     if unusable[link] == nil then
@@ -234,13 +260,24 @@ local function Average(summary)
 end
 
 -- Works out the preview for one item link (cached until your gear or
--- stats change). Returns nil for items that change nothing here.
-local cache = {}
+-- stats change). Returns nil for items that change nothing here, and for
+-- items you're wearing (hovering your own ring shouldn't compare it with
+-- the other ring).
+--
+-- Gear, form and talent changes clear the cache at once. Stat and aura
+-- changes, which come constantly in a group, only mark it stale, and a
+-- stale cache is cleared at most every MIN_REFRESH seconds, so hovering
+-- items in combat doesn't redo the work on every buff.
+local MIN_REFRESH = 0.5
+local cache, stale, clearedAt = {}, false, 0
 local function Evaluate(link)
+    if stale and GetTime() - clearedAt >= MIN_REFRESH then
+        cache, stale, clearedAt = {}, false, GetTime()
+    end
     if cache[link] ~= nil then return cache[link] or nil end
     local result = false
     local options = SLOTS[EquipLoc(link) or ""]
-    local newStats = options and LinkStats(link)
+    local newStats = options and not Worn(link, options) and LinkStats(link)
     if newStats then
         -- an off-hand item while wearing a two-hander replaces both
         local main = GetInventoryItemLink("player", 16)
@@ -250,18 +287,12 @@ local function Evaluate(link)
             if slots[1] == 17 and main and EquipLoc(main) == "INVTYPE_2HWEAPON" then
                 s = { 16, 17 }
             end
-            local same = false
-            for _, slot in ipairs(s) do
-                if GetInventoryItemLink("player", slot) == link then same = true end
-            end
-            if not same then
-                local c = Change(newStats, s)
-                if c.ap ~= 0 or c.crit ~= 0 or c.armor ~= 0 or c.dodge ~= 0
-                        or c.hp ~= 0 then
-                    c.after = SummaryWith(c)
-                    local score = Average(c.after)
-                    if not best or score > bestScore then best, bestScore = c, score end
-                end
+            local c = Change(newStats, s)
+            if c.ap ~= 0 or c.crit ~= 0 or c.armor ~= 0 or c.dodge ~= 0
+                    or c.hp ~= 0 then
+                c.after = SummaryWith(c)
+                local score = Average(c.after)
+                if not best or score > bestScore then best, bestScore = c, score end
             end
         end
         if best then
@@ -322,12 +353,14 @@ local function AddLines(tip, c)
 end
 
 -- Hovering --------------------------------------------------------------
-local showing -- link previewed in the window right now
+local shown -- the Evaluate result previewed in the window right now
 
-local function SetPreview(c, link)
-    local new = c and { hit = c.hit, crit = c.crit } or nil
-    if showing == link and (ns.preview ~= nil) == (new ~= nil) then return end
-    showing, ns.preview = link, new
+-- A new result (a new item, or the same item worked out again after a
+-- stat change) refreshes the window; the same result again does nothing.
+local function SetPreview(c)
+    if c == shown then return end
+    shown = c
+    ns.preview = c and { hit = c.hit, crit = c.crit } or nil
     if ns.CatSkillsRefresh then ns.CatSkillsRefresh() end
 end
 
@@ -381,7 +414,7 @@ local function OnItem(tip)
     if c then AddLines(tip, c) end
     if tip == GameTooltip then
         seen = true
-        SetPreview(c, c and link or nil)
+        SetPreview(c)
     end
 end
 
@@ -400,18 +433,32 @@ end
 pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipCleared", function()
     seen = false
     if C_Timer and C_Timer.After then
-        C_Timer.After(0, function() if not seen then SetPreview(nil, nil) end end)
+        C_Timer.After(0, function() if not seen then SetPreview(nil) end end)
     end
 end)
-GameTooltip:HookScript("OnHide", function() SetPreview(nil, nil) end)
+GameTooltip:HookScript("OnHide", function() SetPreview(nil) end)
 
--- Gear, stats, form or talents changed: worked-out items are out of date.
+-- Gear, form or talents changed: worked-out items are out of date now.
+-- Stats changed: out of date soon (see Evaluate). A weapon skill learned:
+-- red "can't wear" answers may have changed.
+local CLEAR_NOW = {
+    PLAYER_EQUIPMENT_CHANGED = true, UPDATE_SHAPESHIFT_FORM = true,
+    CHARACTER_POINTS_CHANGED = true, TRAIT_CONFIG_UPDATED = true,
+    SPELLS_CHANGED = true,
+}
 local watcher = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "UPDATE_SHAPESHIFT_FORM",
-        "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED" }) do
-    pcall(watcher.RegisterEvent, watcher, e)
-end
+for e in pairs(CLEAR_NOW) do pcall(watcher.RegisterEvent, watcher, e) end
+pcall(watcher.RegisterEvent, watcher, "COMBAT_RATING_UPDATE")
+pcall(watcher.RegisterEvent, watcher, "SKILL_LINES_CHANGED")
 watcher:RegisterUnitEvent("UNIT_STATS", "player")
 watcher:RegisterUnitEvent("UNIT_AURA", "player")
 watcher:RegisterUnitEvent("UNIT_DAMAGE", "player")
-watcher:SetScript("OnEvent", function() cache = {} end)
+watcher:SetScript("OnEvent", function(_, event)
+    if event == "SKILL_LINES_CHANGED" then
+        unusable = {}
+    elseif CLEAR_NOW[event] then
+        cache, stale = {}, false
+    else
+        stale = true
+    end
+end)

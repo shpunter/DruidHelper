@@ -165,10 +165,17 @@ local function BuilderStats(b)
 end
 
 -- Average damage multiplier from crits (a crit does double damage).
--- Bleeds like Rip ("damage over X sec") can't crit.
+-- Only a direct hit can crit: bleeds like Rip ("damage over X sec") can't,
+-- and for a builder like Rake only its first hit counts.
 local function CritMult(skill, id)
-    if ns.SpellText(id):find("damage over %d+ sec") then return 1 end
-    return 1 + (ns.CritChance(skill) or 0) / 100
+    local crit = (ns.CritChance(skill) or 0) / 100
+    if GROUP[skill] == "finisher" then
+        if ns.SpellText(id):find("damage over %d+ sec") then return 1 end
+        return 1 + crit
+    end
+    local _, total, direct = ns.Damage(id)
+    if not total or total == 0 then return 1 + crit end
+    return 1 + crit * (direct or total) / total
 end
 
 -- One finisher's cycle with a section's builder, for 1..5 cp:
@@ -460,19 +467,14 @@ pcall(win.RegisterEvent, win, "PLAYER_EQUIPMENT_CHANGED")
 pcall(win.RegisterEvent, win, "COMBAT_RATING_UPDATE")
 win:RegisterUnitEvent("UNIT_STATS", "player")
 win:RegisterUnitEvent("UNIT_AURA", "player")
--- talents learned, reset or switched (unknown event names are skipped)
-local TALENT_EVENTS = {
-    "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED",
-    "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "PLAYER_TALENT_UPDATE",
-}
-local isTalentEvent = {}
-for _, e in ipairs(TALENT_EVENTS) do
+-- talents learned, reset or switched (DruidHelper_Talents.lua resets its
+-- cache on these; unknown event names are skipped)
+for _, e in ipairs({ "SPELLS_CHANGED", "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED",
+        "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "PLAYER_TALENT_UPDATE" }) do
     pcall(win.RegisterEvent, win, e)
-    isTalentEvent[e] = true
 end
 
-win:SetScript("OnEvent", function(self, event)
-    if isTalentEvent[event] then ns.ResetTalents() end
+win:SetScript("OnEvent", function(self)
     if self:IsShown() then RequestFill() end
 end)
 

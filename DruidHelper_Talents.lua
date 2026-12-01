@@ -36,6 +36,19 @@ function ns.ResetTalents()
     talents, values = nil, {}
 end
 
+-- Read again once spell/talent data has loaded (a read made right after
+-- login can come too early) and whenever talents are learned or changed.
+-- Unknown event names on this client are skipped.
+do
+    local f = CreateFrame("Frame")
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED",
+            "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED",
+            "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "PLAYER_TALENT_UPDATE" }) do
+        pcall(f.RegisterEvent, f, e)
+    end
+    f:SetScript("OnEvent", ns.ResetTalents)
+end
+
 local function ReadTalents()
     local out = { byID = {}, byName = {} }
     if not (C_ClassTalents and C_Traits) then return out end
