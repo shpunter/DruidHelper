@@ -36,17 +36,25 @@ function ns.ResetTalents()
     talents, values = nil, {}
 end
 
--- Read again once spell/talent data has loaded (a read made right after
--- login can come too early) and whenever talents are learned or changed.
--- Unknown event names on this client are skipped.
+-- Talents can change: read again once spell data has loaded (a read made
+-- right after login can come too early) and whenever talents are learned
+-- or switched. SPELLS_CHANGED is the one that matters here: talents are
+-- found as known spells. Other files hear about it through
+-- ns.OnTalentsChanged(fn) instead of watching the same events.
+local listeners = {}
+function ns.OnTalentsChanged(fn) listeners[#listeners + 1] = fn end
+
 do
     local f = CreateFrame("Frame")
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED",
             "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED",
             "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "PLAYER_TALENT_UPDATE" }) do
-        pcall(f.RegisterEvent, f, e)
+        pcall(f.RegisterEvent, f, e) -- unknown on this client: skipped
     end
-    f:SetScript("OnEvent", ns.ResetTalents)
+    f:SetScript("OnEvent", function()
+        ns.ResetTalents()
+        for _, fn in ipairs(listeners) do fn() end
+    end)
 end
 
 local function ReadTalents()
