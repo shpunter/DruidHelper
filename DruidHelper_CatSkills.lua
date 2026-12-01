@@ -467,16 +467,8 @@ pcall(win.RegisterEvent, win, "PLAYER_EQUIPMENT_CHANGED")
 pcall(win.RegisterEvent, win, "COMBAT_RATING_UPDATE")
 win:RegisterUnitEvent("UNIT_STATS", "player")
 win:RegisterUnitEvent("UNIT_AURA", "player")
--- talents learned, reset or switched (DruidHelper_Talents.lua resets its
--- cache on these; unknown event names are skipped)
-for _, e in ipairs({ "SPELLS_CHANGED", "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED",
-        "ACTIVE_PLAYER_SPECIALIZATION_CHANGED", "PLAYER_TALENT_UPDATE" }) do
-    pcall(win.RegisterEvent, win, e)
-end
-
-win:SetScript("OnEvent", function(self)
-    if self:IsShown() then RequestFill() end
-end)
+win:SetScript("OnEvent", RequestFill)
+ns.OnTalentsChanged(RequestFill)
 
 -- For the item preview (DruidHelper_ItemPreview.lua) -----------------------
 ns.CatSkillsRefresh = RequestFill

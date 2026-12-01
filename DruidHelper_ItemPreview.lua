@@ -41,11 +41,12 @@ local SLOTS = {
     INVTYPE_THROWN = { { 18 } }, INVTYPE_RELIC = { { 18 } },
 }
 
+-- The item's equip slot ("INVTYPE_HEAD", "" if none) and class ID.
 local function EquipLoc(link)
     local get = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     if not get then return end
-    local ok, _, _, _, loc = pcall(get, link)
-    return ok and loc or nil
+    local ok, _, _, _, loc, _, classID = pcall(get, link)
+    if ok then return loc, classID end
 end
 
 -- The part of an item link that says which item it is: item ID, enchant,
@@ -159,16 +160,65 @@ local function LinkStats(link)
     return ReadStats(lines)
 end
 
--- Whether an equippable item is one you can't wear (cached; cleared when
--- you learn a weapon skill, see the watcher at the end).
+-- Whether you have a skill (profession, lockpicking...) by its name.
+-- Looks in the skill list, then the spellbook: professions are spells
+-- there too, and the skill list hides the lines of a collapsed header.
+local function KnowsSkill(name)
+    local canTell = false
+    if GetNumSkillLines and GetSkillLineInfo then
+        canTell = true
+        for i = 1, GetNumSkillLines() do
+            if GetSkillLineInfo(i) == name then return true end
+        end
+    end
+    if GetProfessions and GetProfessionInfo then
+        canTell = true
+        for _, p in pairs({ GetProfessions() }) do
+            if GetProfessionInfo(p) == name then return true end
+        end
+    end
+    local spell = (C_Spell and C_Spell.GetSpellInfo) or GetSpellInfo
+    if spell then
+        local ok, info = pcall(spell, name)
+        if ok and info then return true end
+    end
+    return not canTell -- can't tell: don't mark anything
+end
+
+-- True if the item set on the scan tooltip needs a skill you haven't
+-- learned at all ("Requires Tailoring (235)" without Tailoring). Too low
+-- a skill level doesn't count: you may still level it up.
+local function ScannedMissingSkill()
+    local scan = _G.DruidHelperScanTip
+    for i = 2, scan and scan:NumLines() or 0 do
+        local fs = _G["DruidHelperScanTipTextLeft" .. i]
+        local skill = IsRed(fs) and fs:GetText():match("^Requires (.-) %(%d+%)$")
+        if skill and not KnowsSkill(skill) then return true end
+    end
+    return false
+end
+
+-- Whether an item is one you can't use: gear you can't wear, or a recipe
+-- (or other item) needing a skill you haven't learned. Cached; cleared
+-- when your skills change, see the watcher at the end.
+local RECIPE_CLASS = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
 local unusable = {}
 local function Unusable(link)
+    if type(link) == "number" then link = "item:" .. link end
+    if type(link) ~= "string" then return false end
     if unusable[link] == nil then
-        local loc = EquipLoc(link)
-        if not loc or loc == "" then
-            unusable[link] = false
+        -- not loaded from the server yet: the tooltip would be empty, so
+        -- ask again next time instead of remembering a wrong answer
+        local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        local ok, name = pcall(get, link)
+        if not (ok and name) then return false end
+        local loc, classID = EquipLoc(link)
+        ns.ScanTooltip("SetHyperlink", false, link)
+        -- a recipe shows the item it makes, whose "Mail" etc. can be red:
+        -- only the profession counts for recipes
+        if classID == RECIPE_CLASS or not loc or loc == "" then
+            unusable[link] = ScannedMissingSkill()
         else
-            ns.ScanTooltip("SetHyperlink", false, link)
             unusable[link] = ScannedUnusable()
         end
     end
@@ -241,7 +291,7 @@ local function Change(newStats, slots)
         + d.dodgeRating * DodgePerRating()
     local hp = d.hp + d.sta * HP_PER_STA
     return { ap = ap, crit = crit, armor = armor, dodge = dodge, hp = hp,
-             hit = ap * HitPerAP(), names = names }
+             hit = ap * HitPerAP(), names = names, slots = slots }
 end
 
 -- Cycle numbers with a given preview (nil = as you are now).
@@ -259,10 +309,11 @@ local function Average(summary)
     return #summary > 0 and sum / #summary or 0
 end
 
--- Works out the preview for one item link (cached until your gear or
--- stats change). Returns nil for items that change nothing here, and for
--- items you're wearing (hovering your own ring shouldn't compare it with
--- the other ring).
+-- Works out the previews for one item link (cached until your gear or
+-- stats change): a list with one entry per slot choice (two for rings and
+-- trinkets), the best one first. Returns nil for items that change
+-- nothing here, and for items you're wearing (hovering your own ring
+-- shouldn't compare it with the other ring).
 --
 -- Gear, form and talent changes clear the cache at once. Stat and aura
 -- changes, which come constantly in a group, only mark it stale, and a
@@ -281,23 +332,27 @@ local function Evaluate(link)
     if newStats then
         -- an off-hand item while wearing a two-hander replaces both
         local main = GetInventoryItemLink("player", 16)
-        local best, bestScore
+        local list = {}
         for _, slots in ipairs(options) do
             local s = slots
             if slots[1] == 17 and main and EquipLoc(main) == "INVTYPE_2HWEAPON" then
                 s = { 16, 17 }
             end
             local c = Change(newStats, s)
-            if c.ap ~= 0 or c.crit ~= 0 or c.armor ~= 0 or c.dodge ~= 0
-                    or c.hp ~= 0 then
+            -- rings and trinkets (two choices) always show both pairs, so
+            -- "Use:" trinkets that change no stat can still be compared
+            if #options > 1 or c.ap ~= 0 or c.crit ~= 0 or c.armor ~= 0
+                    or c.dodge ~= 0 or c.hp ~= 0 then
                 c.after = SummaryWith(c)
-                local score = Average(c.after)
-                if not best or score > bestScore then best, bestScore = c, score end
+                c.score = Average(c.after)
+                list[#list + 1] = c
             end
         end
-        if best then
-            best.before = SummaryWith(nil)
-            result = best
+        if #list > 0 then
+            table.sort(list, function(a, b) return a.score > b.score end)
+            local before = SummaryWith(nil)
+            for _, c in ipairs(list) do c.before = before end
+            result = list
         end
     end
     cache[link] = result
@@ -317,10 +372,13 @@ local function Colored(fmt, v)
     return (v > 0 and "|cff40ff40" or "|cffff4040") .. s .. "|r"
 end
 
-local function AddLines(tip, c)
+-- One comparison block; `best` marks the better of several choices.
+local function AddLines(tip, c, best)
     tip:AddLine(" ")
-    local vs = #c.names > 0 and (" vs " .. table.concat(c.names, ", ")) or ""
-    tip:AddLine("Druid Helper" .. vs, 1, 0.82, 0)
+    local vs = #c.names > 0 and (" vs " .. table.concat(c.names, ", "))
+        or " vs empty slot"
+    tip:AddDoubleLine("Druid Helper" .. vs, best and "best" or "",
+        1, 0.82, 0, 0.25, 1, 0.25)
     for _, row in ipairs({
         { "Attack power", "%+d", c.ap }, { "Crit", "%+.2f%%", c.crit },
         { "Armor", "%+d", c.armor }, { "Dodge", "%+.2f%%", c.dodge },
@@ -405,26 +463,226 @@ for _, tip in ipairs({ GameTooltip, ItemRefTooltip }) do
     end
 end
 
-local function OnItem(tip)
-    if tip ~= GameTooltip and tip ~= ItemRefTooltip then return end
-    local _, link = tip:GetItem()
-    if not link then return end
-    Tint(tip, Unusable(link))
-    local c = Evaluate(link)
-    if c then AddLines(tip, c) end
-    if tip == GameTooltip then
-        seen = true
-        SetPreview(c)
+-- Red loot roll frames for items you can't wear ----------------------------
+-- The game colors the roll frame's borders by item quality each time it
+-- shows; this runs right after and paints them red instead when needed,
+-- plus a red fill behind the frame like the tooltip's.
+local rollFills = {}
+
+local function RollFill(frame)
+    if not rollFills[frame] then
+        local t = frame:CreateTexture(nil, "BACKGROUND", nil, 7)
+        t:SetPoint("TOPLEFT", 5, -5)
+        t:SetPoint("BOTTOMRIGHT", -5, 5)
+        t:SetColorTexture(0.45, 0.02, 0.02, 0.85)
+        rollFills[frame] = t
     end
+    return rollFills[frame]
+end
+
+local function TintRollFrame(frame)
+    local ok, link = pcall(GetLootRollItemLink, frame.rollID)
+    local on = (ok and link and Unusable(link)) == true
+    RollFill(frame):SetShown(on)
+    if not on then return end
+    for _, border in pairs({ frame.Border, frame.IconFrame and frame.IconFrame.Border }) do
+        if border and border.SetVertexColor then border:SetVertexColor(1, 0.2, 0.2) end
+    end
+    if frame.SetBackdropBorderColor then
+        pcall(frame.SetBackdropBorderColor, frame, 1, 0.2, 0.2)
+    end
+end
+
+for i = 1, NUM_GROUP_LOOT_FRAMES or 4 do
+    local frame = _G["GroupLootFrame" .. i]
+    if frame then pcall(frame.HookScript, frame, "OnShow", TintRollFrame) end
+end
+
+-- Red border on item buttons (bags, bank, merchant, buyback, loot...) -----
+-- The game sets every item button's quality border through
+-- SetItemButtonQuality; right after, it's made red for items you can't use.
+-- The next call for that button puts the quality color back.
+local function ButtonLink(button, item)
+    if item then return item end
+    if button.GetBagID and button.GetID and C_Container
+            and C_Container.GetContainerItemLink then
+        local ok, link = pcall(C_Container.GetContainerItemLink,
+            button:GetBagID(), button:GetID())
+        if ok then return link end
+    end
+end
+
+if SetItemButtonQuality then
+    hooksecurefunc("SetItemButtonQuality", function(button, quality, item)
+        local border = button and button.IconBorder
+        if not border then return end
+        local link = ButtonLink(button, item)
+        if not (link and Unusable(link)) then return end
+        border:SetTexture("Interface\\Common\\WhiteIconFrame")
+        border:SetVertexColor(1, 0.1, 0.1)
+        border:Show()
+    end)
+end
+
+-- Side-by-side pairs (rings, trinkets) -----------------------------------
+-- One row per choice: [the equipped item] [the hovered item + the change
+-- from swapping it in]. The game's own "Equipped" tooltips are hidden
+-- meanwhile, since the rows already show them.
+local GAP = 2
+local pairTips = {}
+local pairsShown = false
+
+local function PairTip(i)
+    if not pairTips[i] then
+        local t = CreateFrame("GameTooltip", "DruidHelperPairTip" .. i, UIParent,
+            "GameTooltipTemplate")
+        t:SetFrameStrata("TOOLTIP")
+        pairTips[i] = t
+    end
+    return pairTips[i]
+end
+
+local function HidePairs()
+    pairsShown = false
+    for _, t in pairs(pairTips) do t:Hide() end
+end
+
+-- The game's "Equipped" comparison tooltips next to GameTooltip.
+local SHOPPING = {}
+for i = 1, 3 do SHOPPING[#SHOPPING + 1] = _G["ShoppingTooltip" .. i] end
+
+local function HideShopping(t) if pairsShown then t:Hide() end end
+for _, t in ipairs(SHOPPING) do pcall(t.HookScript, t, "OnShow", HideShopping) end
+
+local ICON_SIZE = 24
+
+-- Puts the item's icon in front of the tooltip's title (item name).
+local function AddIcon(tip, texture)
+    local title = _G[tip:GetName() .. "TextLeft1"]
+    local text = title and title:GetText()
+    if not (texture and text) or text:find("^|T") then return end
+    title:SetText(string.format("|T%s:%d|t   %s", texture, ICON_SIZE, text))
+end
+
+local function LinkIcon(link)
+    local get = (C_Item and C_Item.GetItemIconByID) or GetItemIcon
+    local ok, tex = pcall(get, link)
+    return ok and tex or nil
+end
+
+local function ShowEquipped(tip, slot)
+    tip:SetOwner(UIParent, "ANCHOR_NONE")
+    if GetInventoryItemLink("player", slot) then
+        tip:SetInventoryItem("player", slot)
+        AddIcon(tip, GetInventoryItemTexture("player", slot))
+        tip:AddLine(" ")
+        tip:AddLine("Equipped", 0.6, 0.6, 0.6)
+    else
+        tip:AddLine("Empty slot", 0.6, 0.6, 0.6)
+    end
+    tip:Show()
+end
+
+-- Puts `tip` beside `anchor`, lined up on `edge` ("TOP" or "BOTTOM"),
+-- on the left or the right.
+local function Beside(tip, anchor, edge, left)
+    tip:ClearAllPoints()
+    if left then
+        tip:SetPoint(edge .. "RIGHT", anchor, edge .. "LEFT", -GAP, 0)
+    else
+        tip:SetPoint(edge .. "LEFT", anchor, edge .. "RIGHT", GAP, 0)
+    end
+end
+
+-- Row 1 is GameTooltip itself (the best swap) with its equipped item
+-- beside it: on the left, or on the right when the screen edge is too
+-- close. Row 2 (the other swap) goes below, or above when there isn't
+-- room below.
+local function Layout()
+    local old1, old2, new2 = pairTips[1], pairTips[2], pairTips[3]
+    if not (pairsShown and old1 and old2 and new2) then return end
+    local width = math.max(old1:GetWidth() or 0, old2:GetWidth() or 0)
+    local left = (GameTooltip:GetLeft() or 0) - GAP - width >= 0
+    local row1 = math.max(GameTooltip:GetHeight() or 0, old1:GetHeight() or 0)
+    local row2 = math.max(new2:GetHeight() or 0, old2:GetHeight() or 0)
+    local below = (GameTooltip:GetTop() or 0) - row1 - GAP - row2 >= 0
+
+    Beside(old1, GameTooltip, "TOP", left)
+    new2:ClearAllPoints()
+    if below then
+        new2:SetPoint("TOPRIGHT", GameTooltip, "TOPRIGHT", 0, -(row1 + GAP))
+        Beside(old2, new2, "TOP", left)
+    else
+        new2:SetPoint("BOTTOMRIGHT", GameTooltip, "TOPRIGHT", 0, GAP)
+        Beside(old2, new2, "BOTTOM", left)
+    end
+end
+
+local function ShowPairs(link, list)
+    pairsShown = true
+    ShowEquipped(PairTip(1), list[1].slots[1])
+    ShowEquipped(PairTip(2), list[2].slots[1])
+    local new2 = PairTip(3)
+    new2:SetOwner(UIParent, "ANCHOR_NONE")
+    new2:SetHyperlink(link)
+    AddIcon(new2, LinkIcon(link))
+    AddLines(new2, list[2], false)
+    new2:Show()
+    Layout()
+    -- GameTooltip's final height is known only once it has been drawn
+    if C_Timer and C_Timer.After then C_Timer.After(0, Layout) end
+    for _, t in ipairs(SHOPPING) do t:Hide() end
+end
+
+-- Tooltips that get an icon in front of the item name: hovered and linked
+-- items, and the game's "Equipped" comparison tooltips.
+local ICON_TIPS = { [GameTooltip] = true }
+if ItemRefTooltip then ICON_TIPS[ItemRefTooltip] = true end
+for _, t in ipairs(SHOPPING) do ICON_TIPS[t] = true end
+for i = 1, 3 do
+    local t = _G["ItemRefShoppingTooltip" .. i]
+    if t then ICON_TIPS[t] = true end
+end
+
+local function OnItem(tip, data)
+    if not ICON_TIPS[tip] then return end
+    local link
+    if tip.GetItem then
+        local ok, _, l = pcall(tip.GetItem, tip)
+        if ok then link = l end
+    end
+    -- some tooltips (comparison ones) can't say their item; the data the
+    -- game passes along still can
+    link = link or (type(data) == "table" and (data.hyperlink or data.id)) or nil
+    if not link then return end
+    AddIcon(tip, LinkIcon(link))
+    if tip ~= GameTooltip and tip ~= ItemRefTooltip then
+        tip:Show() -- resize for the icon
+        return
+    end
+    Tint(tip, Unusable(link))
+    local list = Evaluate(link) or {}
+    local paired = #list > 1
+    -- "best" only when one choice is really better (Use: trinkets tie)
+    local best = paired and list[1].score > list[2].score
+    if tip == GameTooltip then
+        -- the second choice gets its own row beside, not more lines here
+        if list[1] then AddLines(tip, list[1], best) end
+        if paired then ShowPairs(link, list) else HidePairs() end
+        seen = true
+        SetPreview(list[1])
+    else
+        for i, c in ipairs(list) do AddLines(tip, c, best and i == 1) end
+    end
+    tip:Show() -- resize for the icon and added lines
 end
 
 if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall
         and Enum and Enum.TooltipDataType then
     TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, OnItem)
 else
-    pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetItem", OnItem)
-    if ItemRefTooltip then
-        pcall(ItemRefTooltip.HookScript, ItemRefTooltip, "OnTooltipSetItem", OnItem)
+    for tip in pairs(ICON_TIPS) do
+        pcall(tip.HookScript, tip, "OnTooltipSetItem", OnItem)
     end
 end
 
@@ -432,22 +690,25 @@ end
 -- the same frame (or it hides), stop previewing.
 pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipCleared", function()
     seen = false
+    HidePairs()
     if C_Timer and C_Timer.After then
         C_Timer.After(0, function() if not seen then SetPreview(nil) end end)
     end
 end)
-GameTooltip:HookScript("OnHide", function() SetPreview(nil) end)
+GameTooltip:HookScript("OnHide", function()
+    HidePairs()
+    SetPreview(nil)
+end)
 
 -- Gear, form or talents changed: worked-out items are out of date now.
 -- Stats changed: out of date soon (see Evaluate). A weapon skill learned:
 -- red "can't wear" answers may have changed.
-local CLEAR_NOW = {
-    PLAYER_EQUIPMENT_CHANGED = true, UPDATE_SHAPESHIFT_FORM = true,
-    CHARACTER_POINTS_CHANGED = true, TRAIT_CONFIG_UPDATED = true,
-    SPELLS_CHANGED = true,
-}
+local function ClearNow() cache, stale = {}, false end
+ns.OnTalentsChanged(ClearNow)
+
+local CLEAR_NOW = { PLAYER_EQUIPMENT_CHANGED = true, UPDATE_SHAPESHIFT_FORM = true }
 local watcher = CreateFrame("Frame")
-for e in pairs(CLEAR_NOW) do pcall(watcher.RegisterEvent, watcher, e) end
+for e in pairs(CLEAR_NOW) do watcher:RegisterEvent(e) end
 pcall(watcher.RegisterEvent, watcher, "COMBAT_RATING_UPDATE")
 pcall(watcher.RegisterEvent, watcher, "SKILL_LINES_CHANGED")
 watcher:RegisterUnitEvent("UNIT_STATS", "player")
@@ -457,7 +718,7 @@ watcher:SetScript("OnEvent", function(_, event)
     if event == "SKILL_LINES_CHANGED" then
         unusable = {}
     elseif CLEAR_NOW[event] then
-        cache, stale = {}, false
+        ClearNow()
     else
         stale = true
     end
