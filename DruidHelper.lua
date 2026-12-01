@@ -3,7 +3,6 @@
 -- The blue fill is an exact copy of the energy fill's size, placed one
 -- "bar step" lower (the same distance the energy bar sits below health).
 
-local _, ns = ...
 local _, class = UnitClass("player")
 if class ~= "DRUID" then return end
 
@@ -25,7 +24,6 @@ end
 -- No power bar found: the mana bar stays hidden (see Refresh).
 local energy = FindPowerBar()
 local health = PlayerFrame.healthbar or PlayerFrameHealthBar
-ns.anchor = energy
 
 -- Gold rounded frame: exactly the energy bar's size.
 local box = CreateFrame("Frame", "DruidHelperFrame", PlayerFrame, "BackdropTemplate")

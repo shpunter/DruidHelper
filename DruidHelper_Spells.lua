@@ -129,11 +129,15 @@ local function SaveCatStats()
     if s then DruidHelperCatStats = s end
 end
 
--- Cat form numbers: live in cat form, remembered otherwise (nil if you
--- haven't been in cat form yet). Second value: true if remembered.
+-- Cat form numbers: live in cat form, remembered otherwise or when the game
+-- hides them (in combat). nil if you haven't been in cat form yet.
+-- Second value: true if remembered.
 function ns.CatStats()
-    if ns.InCatForm() then return ReadCatStats(), false end
-    return DruidHelperCatStats, true
+    if ns.InCatForm() then
+        local s = ReadCatStats()
+        if s then return s, false end
+    end
+    return DruidHelperCatStats, DruidHelperCatStats ~= nil
 end
 
 do
@@ -154,15 +158,16 @@ local function WeaponHit()
 end
 
 -- The game has no damage API, so read it from the spell's text, which
--- already includes your rank. Returns a short label like "225% wpn +54"
--- and the estimated total damage of one use.
+-- already includes your rank. Returns a short label like "225% wpn +54",
+-- the estimated total damage of one use, and the part of it from the
+-- direct hit (the part that can crit; a bleed can't).
 function ns.Damage(id)
     local d, wpn = ns.SpellText(id):gsub(",", ""), WeaponHit() -- "1,234" -> "1234"
     -- damage over time (Rake: hit + bleed, Pounce: bleed only)
     local hit, dot, sec = d:match("(%d+) damage and an additional (%d+) damage over (%d+) sec")
-    if hit then return hit .. " + " .. dot .. "/" .. sec .. "s", hit + dot end
+    if hit then return hit .. " + " .. dot .. "/" .. sec .. "s", hit + dot, tonumber(hit) end
     dot, sec = d:match("(%d+) damage over (%d+) sec")
-    if dot then return dot .. "/" .. sec .. "s", tonumber(dot) end
+    if dot then return dot .. "/" .. sec .. "s", tonumber(dot), 0 end
     -- weapon based: "225% damage plus 54", "115% weapon damage",
     -- "200% normal damage", "27 additional damage", "damage increased by 27".
     -- Each % or number must sit next to the word "damage", so other numbers
@@ -170,15 +175,19 @@ function ns.Damage(id)
     local pct = tonumber(d:match("(%d+)%% damage") or d:match("(%d+)%% %a+ damage"))
     local add = tonumber(d:match("damage plus (%d+)") or d:match("(%d+) additional damage")
         or d:match("damage[%a ]- by (%d+)%f[^%d%%]"))
+    local total
     if pct then
-        local label = pct .. "% wpn" .. (add and (" +" .. add) or "")
-        return label, wpn and wpn * pct / 100 + (add or 0)
+        total = wpn and wpn * pct / 100 + (add or 0)
+        return pct .. "% wpn" .. (add and (" +" .. add) or ""), total, total
     end
-    if add then return "wpn +" .. add, wpn and wpn + add end
-    if d:lower():find("weapon damage") then return "wpn", wpn end
+    if add then
+        total = wpn and wpn + add
+        return "wpn +" .. add, total, total
+    end
+    if d:lower():find("weapon damage") then return "wpn", wpn, wpn end
     -- plain number: "causing 27 damage"
     hit = d:match("(%d+) damage")
-    return hit or "-", tonumber(hit)
+    return hit or "-", tonumber(hit), tonumber(hit)
 end
 
 -- Finishers list damage per combo point in their text, e.g.
