@@ -8,3 +8,4 @@ DruidHelper_Spells.lua
 DruidHelper_Talents.lua
 DruidHelper_CatSkills.lua
 DruidHelper_ItemPreview.lua
+DruidHelper_Thorns.lua
