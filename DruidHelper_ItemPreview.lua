@@ -24,6 +24,30 @@ local AGI_PER_CRIT, RATING_PER_CRIT = 20, 14
 local ARMOR_PER_AGI, DODGE_PER_DEFENSE, RATING_PER_DODGE = 2, 0.04, 12
 local HP_PER_STA = 10
 
+-- Bear forms multiply the armor on your items (not armor from agility).
+-- The % is read from the form's description; these are the fallbacks.
+-- Dire Bear Form replaces Bear Form once learned. In bear, strength still
+-- gives 2 attack power but agility gives none.
+local BEAR_FORMS = {
+    { id = 9634, pct = 360 }, -- Dire Bear Form
+    { id = 5487, pct = 180 }, -- Bear Form
+}
+local BEAR_AP_PER_AGI = 0
+
+-- Multiplier for item armor in your best bear form, e.g. 4.6; nil if you
+-- don't know a bear form yet. Thick Hide is left out: on WoW Forever it
+-- gives flat armor from level and defense skill, not a % of item armor.
+local function BearArmorMult()
+    for _, f in ipairs(BEAR_FORMS) do
+        if IsPlayerSpell and IsPlayerSpell(f.id) then
+            local text = ns.SpellText(f.id) or ""
+            local pct = tonumber(text:match("[Aa]rmor contribution from items by (%d+)%%")
+                or text:match("[Aa]rmor by (%d+)%%")) or f.pct
+            return 1 + pct / 100
+        end
+    end
+end
+
 -- Which equipped slots an item would replace. Several lists = you choose
 -- (rings, trinkets): the better one is shown.
 local SLOTS = {
@@ -290,8 +314,14 @@ local function Change(newStats, slots)
     local dodge = d.dodge + d.agi * perAgi + d.defense * DODGE_PER_DEFENSE
         + d.dodgeRating * DodgePerRating()
     local hp = d.hp + d.sta * HP_PER_STA
+    -- bear: item armor multiplied by the form, agility armor as is
+    local mult = BearArmorMult()
+    local bear = mult and {
+        armor = math.floor(d.armor * mult + d.agi * ARMOR_PER_AGI + 0.5),
+        ap = d.ap + d.str * AP_PER_STR + d.agi * BEAR_AP_PER_AGI,
+    }
     return { ap = ap, crit = crit, armor = armor, dodge = dodge, hp = hp,
-             hit = ap * HitPerAP(), names = names, slots = slots }
+             bear = bear, hit = ap * HitPerAP(), names = names, slots = slots }
 end
 
 -- Cycle numbers with a given preview (nil = as you are now).
@@ -342,7 +372,8 @@ local function Evaluate(link)
             -- rings and trinkets (two choices) always show both pairs, so
             -- "Use:" trinkets that change no stat can still be compared
             if #options > 1 or c.ap ~= 0 or c.crit ~= 0 or c.armor ~= 0
-                    or c.dodge ~= 0 or c.hp ~= 0 then
+                    or c.dodge ~= 0 or c.hp ~= 0
+                    or (c.bear and (c.bear.armor ~= 0 or c.bear.ap ~= 0)) then
                 c.after = SummaryWith(c)
                 c.score = Average(c.after)
                 list[#list + 1] = c
@@ -372,23 +403,34 @@ local function Colored(fmt, v)
     return (v > 0 and "|cff40ff40" or "|cffff4040") .. s .. "|r"
 end
 
--- One comparison block; `best` marks the better of several choices.
-local function AddLines(tip, c, best)
-    tip:AddLine(" ")
-    local vs = #c.names > 0 and (" vs " .. table.concat(c.names, ", "))
-        or " vs empty slot"
-    tip:AddDoubleLine("Druid Helper" .. vs, best and "best" or "",
-        1, 0.82, 0, 0.25, 1, 0.25)
-    for _, row in ipairs({
-        { "Attack power", "%+d", c.ap }, { "Crit", "%+.2f%%", c.crit },
-        { "Armor", "%+d", c.armor }, { "Dodge", "%+.2f%%", c.dodge },
-        { "Health", "%+d", c.hp },
-    }) do
+-- Stat rows { label, format, value }; changes that round to 0 are skipped.
+local function AddRows(tip, rows)
+    for _, row in ipairs(rows) do
         local s = Colored(row[2], row[3])
-        if not s:find("^|cffffffff") then -- skip changes that round to 0
+        if not s:find("^|cffffffff") then
             tip:AddDoubleLine(row[1], s, 1, 1, 1)
         end
     end
+end
+
+-- Bear form numbers: armor, dodge, health, threat (attack power), crit.
+local function AddTankLines(tip, c)
+    if not c.bear then return end
+    tip:AddLine("---tank---", 1, 0.82, 0)
+    AddRows(tip, {
+        { "Armor", "%+d", c.bear.armor }, { "Dodge", "%+.2f%%", c.dodge },
+        { "Health", "%+d", c.hp }, { "Attack power", "%+d", c.bear.ap },
+        { "Crit", "%+.2f%%", c.crit },
+    })
+end
+
+-- Cat form numbers: attack power, crit, damage per energy.
+local function AddDDLines(tip, c)
+    tip:AddLine("---dd---", 1, 0.82, 0)
+    AddRows(tip, {
+        { "Attack power", "%+d", c.ap }, { "Crit", "%+.2f%%", c.crit },
+        { "Armor", "%+d", c.armor },
+    })
     local stats, remembered = ns.CatStats()
     if not stats then
         tip:AddLine("Shift to cat form once to see damage changes.", 0.6, 0.6, 0.6)
@@ -408,6 +450,17 @@ local function AddLines(tip, c, best)
                 1, 1, 1, r, g, p == 0 and 1 or 0.25)
         end
     end
+end
+
+-- One comparison block; `best` marks the better of several choices.
+local function AddLines(tip, c, best)
+    tip:AddLine(" ")
+    local vs = #c.names > 0 and (" vs " .. table.concat(c.names, ", "))
+        or " vs empty slot"
+    tip:AddDoubleLine("Druid Helper" .. vs, best and "best" or "",
+        1, 0.82, 0, 0.25, 1, 0.25)
+    AddDDLines(tip, c)
+    AddTankLines(tip, c)
 end
 
 -- Hovering --------------------------------------------------------------
