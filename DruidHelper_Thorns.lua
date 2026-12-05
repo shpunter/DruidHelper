@@ -39,15 +39,37 @@ tex:SetTexCoord(0.07, 0.93, 0.07, 0.93) -- trim the default icon border
 -- Cooldown swipe over the icon; our own text shows the seconds instead
 -- of the game's countdown numbers.
 local cd = CreateFrame("Cooldown", nil, icon, "CooldownFrameTemplate")
-cd:SetAllPoints()
+cd:SetAllPoints(tex)
 cd:SetDrawEdge(false)
 if cd.SetHideCountdownNumbers then cd:SetHideCountdownNumbers(true) end
 
+-- Red rounded border (about 6 px corner radius). Frames can't round
+-- corners themselves, so use the tooltip edge art, whose corners are
+-- rounded, and inset the icon so its square corners stay under the edge.
+local border = CreateFrame("Frame", nil, icon, BackdropTemplateMixin and "BackdropTemplate")
+border:SetPoint("TOPLEFT", -2, 2)
+border:SetPoint("BOTTOMRIGHT", 2, -2)
+border:SetFrameLevel(cd:GetFrameLevel() + 1)
+border:SetBackdrop({
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    edgeSize = 12,
+})
+border:SetBackdropBorderColor(1, 0.1, 0.1, 1)
+tex:ClearAllPoints()
+tex:SetPoint("TOPLEFT", 1, -1)
+tex:SetPoint("BOTTOMRIGHT", -1, 1)
+
 local overlay = CreateFrame("Frame", nil, icon)
 overlay:SetAllPoints()
-overlay:SetFrameLevel(cd:GetFrameLevel() + 1)
+overlay:SetFrameLevel(border:GetFrameLevel() + 1)
 local timer = overlay:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
 timer:SetPoint("CENTER", 0, 0)
+-- Bold red seconds: same font, a bit bigger, with a thick outline.
+do
+    local file, size = timer:GetFont()
+    timer:SetFont(file, (size or 12) + 2, "THICKOUTLINE")
+end
+timer:SetTextColor(1, 0.1, 0.1)
 
 -- Fit the icon to the health + mana bars' height. Sizes are hidden
 -- ("secret") in combat, so only measure outside it and keep the last fit.
