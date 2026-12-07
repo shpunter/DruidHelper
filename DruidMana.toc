@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Druid Helper
-## Notes: Mana bar in bear/cat form, /catskills energy skill tables, and cat form item previews in tooltips
+## Notes: Mana bar in bear/cat form, /catskills energy skill tables, and cat form item previews in tooltips, /bearthreat threat per skill
 ## Version: 1.0
 ## SavedVariablesPerCharacter: DruidHelperCatStats
 DruidHelper.lua
@@ -9,3 +9,5 @@ DruidHelper_Talents.lua
 DruidHelper_CatSkills.lua
 DruidHelper_ItemPreview.lua
 DruidHelper_Thorns.lua
+DruidHelper_BearThreat.lua
+DruidHelper_SwingTimer.lua
