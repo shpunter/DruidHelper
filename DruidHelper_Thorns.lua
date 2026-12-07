@@ -55,6 +55,14 @@ border:SetBackdrop({
     edgeSize = 12,
 })
 border:SetBackdropBorderColor(1, 0.1, 0.1, 1)
+-- The backdrop's own resize handler does maths on the frame's width, which
+-- is hidden ("secret") in combat because the icon hangs off the player
+-- frame: that raised a Lua error. Use a safe handler instead; Fit() redoes
+-- the border art after combat.
+local function FixBorder()
+    pcall(border.SetupTextureCoordinates, border)
+end
+border:SetScript("OnSizeChanged", FixBorder)
 tex:ClearAllPoints()
 tex:SetPoint("TOPLEFT", 1, -1)
 tex:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -89,21 +97,50 @@ local function KnowsThorns()
     return false
 end
 
--- Returns the buff's expiration time (0 = never expires) and duration,
--- or nil if missing.
+local THORNS_NAME = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(467))
+    or (GetSpellInfo and GetSpellInfo(467)) or "Thorns"
+
+local function IsThorns(id, name)
+    local ok, hit = pcall(function()
+        for _, t in ipairs(THORNS) do
+            if id == t then return true end
+        end
+        return name == THORNS_NAME
+    end)
+    return ok and hit
+end
+
+-- A buff cast by someone else may carry hidden ("secret") timer values:
+-- comparing them raises an error. Return plain numbers, or 0, 0 (present,
+-- time unknown) when they can't be used.
+local function Timer(exp, dur)
+    local ok = pcall(function() return (exp or 0) > 0 and (dur or 0) >= 0 end)
+    if ok then return exp or 0, dur or 0 end
+    return 0, 0
+end
+
+-- Returns the buff's expiration time (0 = never expires or unknown) and
+-- duration, or nil if missing. Counts Thorns from any caster.
 local function ReadThorns()
     if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
         for _, id in ipairs(THORNS) do
             local aura = C_UnitAuras.GetPlayerAuraBySpellID(id)
-            if aura then return aura.expirationTime or 0, aura.duration or 0 end
+            if aura then return Timer(aura.expirationTime, aura.duration) end
         end
-        return nil
     end
-    for i = 1, 40 do
-        local _, _, _, _, dur, exp, _, _, _, id = UnitBuff("player", i)
-        if not id then return nil end
-        for _, t in ipairs(THORNS) do
-            if id == t then return exp or 0, dur or 0 end
+    if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+        for i = 1, 40 do
+            local aura = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
+            if not aura then break end
+            if IsThorns(aura.spellId, aura.name) then
+                return Timer(aura.expirationTime, aura.duration)
+            end
+        end
+    elseif UnitBuff then
+        for i = 1, 40 do
+            local name, _, _, _, dur, exp, _, _, _, id = UnitBuff("player", i)
+            if not name then break end
+            if IsThorns(id, name) then return Timer(exp, dur) end
         end
     end
     return nil
@@ -153,6 +190,7 @@ events:RegisterUnitEvent("UNIT_AURA", "player")
 events:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED" then
         pcall(Fit)
+        FixBorder()
     end
     Scan()
     Update()

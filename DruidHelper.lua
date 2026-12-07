@@ -36,6 +36,11 @@ box:SetBackdrop({
 })
 box:SetBackdropColor(0.12, 0.08, 0.05, 0.9)
 box:SetBackdropBorderColor(0.75, 0.6, 0.35, 1)
+-- The backdrop's own resize handler does maths on the width, which is hidden
+-- ("secret") in combat for frames on the player frame: guard it.
+box:SetScript("OnSizeChanged", function(self)
+    pcall(self.SetupTextureCoordinates, self)
+end)
 
 -- The blue fill, inset inside the frame.
 local bar = CreateFrame("StatusBar", "DruidHelperBar", box)
