@@ -753,7 +753,9 @@ local function OnItem(tip, data)
     -- some tooltips (comparison ones) can't say their item; the data the
     -- game passes along still can
     link = link or (type(data) == "table" and (data.hyperlink or data.id)) or nil
-    if not link then return end
+    -- data.id is a bare item ID (a number): make it a link string
+    if type(link) == "number" then link = "item:" .. link end
+    if type(link) ~= "string" then return end
     AddIcon(tip, LinkIcon(link))
     if tip ~= GameTooltip and tip ~= ItemRefTooltip then
         tip:Show() -- resize for the icon
