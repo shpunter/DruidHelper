@@ -15,7 +15,9 @@ local _, ns = ...
 local _, class = UnitClass("player")
 if class ~= "DRUID" then return end
 
-local SpellName = ns.SpellName
+-- from the files loaded before this one
+local SpellName, PlainNumber, ReadThreat = ns.SpellName, ns.PlainNumber, ns.ReadThreat
+
 local RAGE = (Enum and Enum.PowerType and Enum.PowerType.Rage) or 1
 
 local NOCAST = "No cast (auto attacks, bleeds)"
@@ -78,17 +80,6 @@ end
 -- so a target change is caught by PLAYER_TARGET_CHANGED instead.
 local lastThreat, targetChanged
 
-local function Plain(v) -- nil for numbers the game hides from addons
-    if type(v) ~= "number" or (issecretvalue and issecretvalue(v)) then return nil end
-    return v
-end
-
-local function ReadThreat()
-    if not UnitExists("target") then return end
-    local ok, _, _, _, _, value = pcall(UnitDetailedThreatSituation, "player", "target")
-    if ok then return Plain(value) end
-end
-
 local function Poll()
     if targetChanged then
         CloseGroup()
@@ -116,7 +107,7 @@ driver:RegisterEvent("PLAYER_REGEN_ENABLED")
 driver:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 driver:SetScript("OnEvent", function(_, event, _, _, spellID)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
-        spellID = Plain(spellID)
+        spellID = PlainNumber(spellID)
         if spellID and driver:GetScript("OnUpdate") then OnCast(spellID) end
     elseif event == "PLAYER_TARGET_CHANGED" then
         targetChanged = true
@@ -161,31 +152,7 @@ local COLUMNS = { -- right to left
     { key = "uses", width = 50, head = "Uses" },
 }
 
-local win = CreateFrame("Frame", "DruidHelperBearThreat", UIParent, "BackdropTemplate")
-win:SetSize(WIDTH, 120)
-win:SetPoint("CENTER")
-win:SetFrameStrata("DIALOG")
-win:SetBackdrop({
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-    tile = true, tileSize = 32, edgeSize = 32,
-    insets = { left = 11, right = 12, top = 12, bottom = 11 },
-})
-win:SetMovable(true)
-win:EnableMouse(true)
-win:RegisterForDrag("LeftButton")
-win:SetScript("OnDragStart", win.StartMoving)
-win:SetScript("OnDragStop", win.StopMovingOrSizing)
-win:SetClampedToScreen(true)
-win:Hide()
-tinsert(UISpecialFrames, win:GetName()) -- Escape closes it
-
-local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-title:SetPoint("TOP", 0, -16)
-title:SetText("Bear Threat per Skill")
-
-local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-close:SetPoint("TOPRIGHT", -6, -6)
+local win = ns.CreateWindow("DruidHelperBearThreat", WIDTH, 120, "Bear Threat per Skill")
 
 local reset = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
 reset:SetSize(70, 20)

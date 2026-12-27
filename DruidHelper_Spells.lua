@@ -5,6 +5,8 @@ local _, ns = ...
 local _, class = UnitClass("player")
 if class ~= "DRUID" then return end
 
+local Plain = ns.Plain -- from DruidHelper_Shared.lua
+
 local ENERGY = (Enum and Enum.PowerType and Enum.PowerType.Energy) or 3
 
 -- Spell name and icon, working on both the new (C_Spell) and old API.
@@ -106,11 +108,6 @@ end
 function ns.InCatForm()
     if not GetShapeshiftFormID then return true end
     return GetShapeshiftFormID() == (CAT_FORM or 1)
-end
-
-local function Plain(v) -- nil for numbers the game hides from addons
-    if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
-    return v
 end
 
 local function ReadCatStats()
