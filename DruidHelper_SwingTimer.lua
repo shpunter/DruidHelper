@@ -13,6 +13,9 @@ local _, ns = ...
 local _, class = UnitClass("player")
 if class ~= "DRUID" then return end
 
+-- from the files loaded before this one
+local PlainNumber, ReadThreat = ns.PlainNumber, ns.ReadThreat
+
 local box = DruidHelperFrame -- the mana bar's frame (DruidHelper.lua)
 if not box then return end
 
@@ -21,11 +24,6 @@ local TOGETHER = 0.3 -- threat and Rage within this many seconds = one swing
 local CAST_GAP = 0.4 -- ignore changes this soon after a (non-Maul) cast
 
 local MAUL = ns.SpellName and ns.SpellName(6807) or "Maul"
-
-local function Plain(v) -- nil for numbers the game hides from addons
-    if type(v) ~= "number" or (issecretvalue and issecretvalue(v)) then return nil end
-    return v
-end
 
 local function InBear()
     if not GetShapeshiftFormID then return false end
@@ -73,7 +71,7 @@ local targetChanged -- the target's GUID is secret in combat: use the event
 
 local function ReadSpeed()
     local ok, s = pcall(UnitAttackSpeed, "player")
-    s = ok and Plain(s)
+    s = ok and PlainNumber(s)
     if s and s > 0 then speed = s end
 end
 
@@ -87,12 +85,6 @@ local function Check()
             and math.min(threatUp, rageUp) - castAt > CAST_GAP then
         Swing(math.min(threatUp, rageUp))
     end
-end
-
-local function ReadThreat()
-    if not UnitExists("target") then return end
-    local ok, _, _, _, _, value = pcall(UnitDetailedThreatSituation, "player", "target")
-    if ok then return Plain(value) end
 end
 
 local function OnUpdate()
@@ -142,11 +134,11 @@ events:SetScript("OnEvent", function(_, event, _, arg2, arg3)
     if event == "UNIT_POWER_FREQUENT" then
         if arg2 ~= "RAGE" then return end
         local ok, rage = pcall(UnitPower, "player", RAGE)
-        rage = ok and Plain(rage)
+        rage = ok and PlainNumber(rage)
         if rage and lastRage and rage > lastRage then rageUp = GetTime(); Check() end
         lastRage = rage
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
-        local id = Plain(arg3)
+        local id = PlainNumber(arg3)
         local name = id and ns.SpellName and ns.SpellName(id)
         if name == MAUL then Swing(GetTime()) else castAt = GetTime() end
     elseif event == "PLAYER_TARGET_CHANGED" then

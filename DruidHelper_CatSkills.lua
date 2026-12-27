@@ -231,31 +231,7 @@ function CELLS.cycle(s, sec, byName)
 end
 
 -- The window -------------------------------------------------------------
-local win = CreateFrame("Frame", "DruidHelperCatSkills", UIParent, "BackdropTemplate")
-win:SetSize(WIDTH, 120)
-win:SetPoint("CENTER")
-win:SetFrameStrata("DIALOG")
-win:SetBackdrop({
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-    tile = true, tileSize = 32, edgeSize = 32,
-    insets = { left = 11, right = 12, top = 12, bottom = 11 },
-})
-win:SetMovable(true)
-win:EnableMouse(true)
-win:RegisterForDrag("LeftButton")
-win:SetScript("OnDragStart", win.StartMoving)
-win:SetScript("OnDragStop", win.StopMovingOrSizing)
-win:SetClampedToScreen(true)
-win:Hide()
-tinsert(UISpecialFrames, win:GetName()) -- Escape closes it
-
-local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-title:SetPoint("TOP", 0, -16)
-title:SetText("Cat Form Energy Skills")
-
-local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-close:SetPoint("TOPRIGHT", -6, -6)
+local win = ns.CreateWindow("DruidHelperCatSkills", WIDTH, 120, "Cat Form Energy Skills")
 
 local empty = win:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 empty:SetPoint("TOP", 0, -TOP - 8)
